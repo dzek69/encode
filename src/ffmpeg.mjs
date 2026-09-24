@@ -49,6 +49,7 @@ export const buildFfmpegArgs = (options, output) => {
         "-tune", options["v:tune"],
         "-map_metadata", options.meta ? "0" : "-1",
         "-movflags", options.meta ? "+faststart+use_metadata_tags" : "+faststart",
+        "-f", "mp4",
         output,
     );
     return args.map(String);

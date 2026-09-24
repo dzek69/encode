@@ -9,10 +9,13 @@ import pretty from "pretty-bytes";
 import cmd from "./cmd.mjs";
 import { buildFfmpegArgs } from "./ffmpeg.mjs";
 
-const encode = (args) => new Promise((resolve, reject) => {
+const printCommand = args => {
     const command = ["ffmpeg", ...args].map(arg => /^[\w./:=+,-]+$/.test(arg)
         ? arg : `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
     console.info(styleText("green", command));
+};
+
+const encode = (args) => new Promise((resolve, reject) => {
     const ff = spawn("ffmpeg", args, { stdio: ["ignore", "inherit", "inherit"] });
     ff.once("error", error => {
         reject(error.code === "ENOENT"
@@ -45,10 +48,23 @@ const sizeDiff = (oldSize, newSize) => {
     }
 };
 
-try {
+const main = async () => {
     const options = cmd();
-    const output = path.resolve(`${path.parse(options.input).name}.encoded.mp4`);
+    const output = path.resolve(options.output ?? `${path.parse(options.input).name}.encoded.mp4`);
     const source = await stat(options.input);
+    const existingFile = await stat(output).catch(error => {
+        if (error.code !== "ENOENT") {
+            throw error;
+        }
+    });
+    if (existingFile && existingFile.dev === source.dev && existingFile.ino === source.ino) {
+        throw new Error("Input and output must be different files.");
+    }
+    const args = buildFfmpegArgs(options, output);
+    if (options.dryRun) {
+        printCommand(args);
+        return;
+    }
     // Some FFmpeg versions exit successfully when -n refuses an existing file.
     if (!options.overwrite) {
         const existing = await lstat(output).catch(error => {
@@ -60,11 +76,16 @@ try {
             throw new Error(`Output already exists: ${output}. Use --overwrite to replace it.`);
         }
     }
-    await encode(buildFfmpegArgs(options, output));
+    printCommand(args);
+    await encode(args);
     const result = await stat(output);
     await utimes(output, result.atime, source.mtime);
     sizeDiff(source.size, result.size);
     console.info("\nSuccess!");
+};
+
+try {
+    await main();
 }
 catch (error) {
     console.error(`\nError: ${error.message}`);

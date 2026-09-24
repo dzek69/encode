@@ -53,6 +53,13 @@ const cmd = (argv = process.argv) => {
         .description("Encode a video or GIF as H.264 MP4 using FFmpeg.")
         .version(packageJson.version, "-v, --version")
         .requiredOption("-i, --input <path>", "source file to encode", filePath)
+        .option("-o, --output <path>", "output file path (always MP4)", value => {
+            if (!value.trim()) {
+                throw new InvalidArgumentError("Output path must not be empty.");
+            }
+            return value;
+        })
+        .option("--dry-run", "print the FFmpeg command without running it or writing files")
         .option("--v:quality <number>", "video quality (0-51; 0 is lossless)",
             value => numeric(value, { max: 51 }), 25)
         .option("--v:fps <number>", "output video framerate", positive)

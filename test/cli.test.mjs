@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync,
+    symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,4 +159,89 @@ test("help and version work without an input file", () => {
         assert.ok(result.stdout.length > 0);
         assert.equal(result.stderr, "");
     }
+});
+
+test("output accepts relative paths with spaces and retains source mtime", () => {
+    const folder = mkdtempSync(join(directory, "custom output "));
+    const output = join(folder, "movie.mp4");
+    const relative = output.slice(directory.length + 1);
+    success(run(["-i", gif, "-o", relative]));
+    assert.equal(probe(output).streams[0].codec_name, "h264");
+    assert.equal(statSync(output).mtimeMs, statSync(gif).mtimeMs);
+});
+
+test("output accepts absolute paths and writes MP4 without a filename extension", () => {
+    const output = join(directory, "custom-absolute");
+    success(run(["-i", gif, "--output", output]));
+    assert.match(probe(output).format.format_name, /mp4/);
+});
+
+test("custom output obeys overwrite protection", () => {
+    const output = join(directory, "protected.mp4");
+    writeFileSync(output, "keep me");
+    failure(run(["-i", gif, "-o", output]));
+    assert.equal(readFileSync(output, "utf8"), "keep me");
+    success(run(["-i", gif, "-o", output, "-y"]));
+    assert.equal(probe(output).streams[0].codec_name, "h264");
+});
+
+test("input cannot be overwritten directly or through hard links or symlinks", () => {
+    const symlink = join(directory, "input-symlink.mp4");
+    const hardlink = join(directory, "input-hardlink.mp4");
+    symlinkSync(gif, symlink);
+    linkSync(gif, hardlink);
+    const original = readFileSync(gif);
+    const modified = statSync(gif).mtimeMs;
+    for (const output of [gif, symlink, hardlink]) {
+        for (const mode of [[], ["--dry-run"]]) {
+            const result = run(["-i", gif, "-o", output, "-y", ...mode]);
+            failure(result);
+            assert.match(result.stderr, /Input and output must be different files/);
+        }
+    }
+    assert.deepEqual(readFileSync(gif), original);
+    assert.equal(statSync(gif).mtimeMs, modified);
+});
+
+test("dry-run works without FFmpeg and leaves existing output untouched", () => {
+    const output = join(directory, "dry-run-existing.mp4");
+    writeFileSync(output, "keep this too");
+    utimesSync(output, 1000, 1000);
+    const files = readdirSync(directory);
+    for (const overwrite of [[], ["-y"]]) {
+        const result = run(["-i", gif, "-o", output, "--dry-run", ...overwrite], {
+            env: { ...process.env, PATH: directory },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stderr, "");
+        assert.match(result.stdout, overwrite.length ? / -y / : / -n /);
+        assert.equal(result.stdout.trim().split("\n").length, 1);
+        assert.doesNotMatch(result.stdout, /Success!/);
+    }
+    assert.equal(statSync(output).mtimeMs, 1_000_000);
+    assert.equal(readFileSync(output, "utf8"), "keep this too");
+    assert.deepEqual(readdirSync(directory), files);
+});
+
+test("dry-run shell quoting round-trips paths containing quotes and shell syntax", () => {
+    const output = join(directory, "quote ' $(touch injected-marker); video.mp4");
+    const result = run(["-i", gif, "-o", output, "--dry-run"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(output), false);
+    const executed = spawnSync("/bin/sh", ["-c", result.stdout], {
+        cwd: directory, encoding: "utf8", timeout: 30_000,
+    });
+    assert.equal(executed.status, 0, executed.stderr);
+    assert.equal(probe(output).streams[0].codec_name, "h264");
+    assert.equal(existsSync(join(directory, "injected-marker")), false);
+});
+
+test("output paths are validated and missing directories are not created", () => {
+    failure(run(["-i", gif, "-o", ""]));
+    failure(run(["-i", gif, "-o", "   ", "--dry-run"]));
+    const output = join(directory, "missing-parent", "out.mp4");
+    const preview = run(["-i", gif, "-o", output, "--dry-run"]);
+    assert.equal(preview.status, 0, preview.stderr);
+    failure(run(["-i", gif, "-o", output]));
+    assert.equal(existsSync(join(directory, "missing-parent")), false);
 });

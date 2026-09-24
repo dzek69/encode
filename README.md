@@ -38,6 +38,8 @@ installation shadows it, check `type -a encode`.
 
 ```sh
 encode -i spinner.gif
+encode -i spinner.gif -o ./spinner.mp4
+encode -i video.mov --output ./preview.mp4 --v:scale 1280:-2 --dry-run
 encode -i video.mov --v:quality 20 --v:preset medium
 encode -i video.mov --v:scale 1280:-2 --v:fps 30
 encode -i video.mov --v:rotate 90 --a:copy
@@ -46,8 +48,20 @@ encode -i video.mov --from 00:00:10 --to 00:00:20 --a:none --no-meta
 encode -i video.mov --overwrite
 ```
 
-The output is `<input-name>.encoded.mp4` in the **current directory**. Existing
-files cause an error unless `--overwrite` / `-y` is given. Failed conversions
+By default the output is `<input-name>.encoded.mp4` in the **current directory**.
+Use `-o, --output <path>` to choose the exact output filename and location;
+relative paths are resolved from the current directory. The parent directory must
+already exist. The output format is always MP4, regardless of the filename;
+prefer an `.mp4` extension. Input and output must be different files, including
+symlinks and hard links pointing to the input.
+
+`--dry-run` prints a shell-quoted FFmpeg command without starting FFmpeg, creating
+files or changing timestamps. It validates the input and options, but allows an
+existing output even without `--overwrite`, so you can inspect the command.
+The printed command still includes `-n` or `-y` according to your overwrite choice.
+It can be copied into a POSIX shell and run from the same working directory.
+
+Existing files cause an error unless `--overwrite` / `-y` is given. Failed conversions
 return a nonzero exit code; partial files from FFmpeg may remain.
 
 Without `--v:fps`, the wrapper uses `-fps_mode vfr`. An explicit framerate selects

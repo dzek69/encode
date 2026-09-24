@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Remove package entry points referring to nonexistent dist files.
 ### Added
 - Real FFmpeg integration tests and usage/development documentation.
+- `-o, --output` for an explicit MP4 output path, with input-file overwrite protection.
+- `--dry-run` to print a shell-quoted command without invoking FFmpeg or writing files.
 
 ## [2.1.0] - 2020-05-15
 ### Added
