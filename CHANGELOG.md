@@ -4,7 +4,20 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## [UNRELEASED]
-(nothing yet)
+### Changed
+- Migrate from Yarn to pnpm with a pinned version and lockfile.
+- Update dependencies, ESLint configuration and Husky hooks; require Node.js 22.13+.
+- Use Node.js APIs instead of colors, better-custom-error and runtime fs-extra.
+- Preserve file timestamps without GNU-specific date/touch commands.
+### Fixed
+- Replace removed FFmpeg `-vsync 2` with `-fps_mode vfr`; use CFR for explicit FPS.
+- Read options through the current Commander API and validate numeric arguments.
+- Apply audio bitrate, combine faststart and metadata flags, and honor `--no-meta`.
+- Fix conflicting overwrite flags and report failed/skipped encoding as an error.
+- Report missing FFmpeg with an actionable message.
+- Remove package entry points referring to nonexistent dist files.
+### Added
+- Real FFmpeg integration tests and usage/development documentation.
 
 ## [2.1.0] - 2020-05-15
 ### Added

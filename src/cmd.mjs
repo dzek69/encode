@@ -1,148 +1,79 @@
-/* eslint-disable no-process-exit */
+import { Command, InvalidArgumentError, Option } from "commander";
+import { accessSync, readFileSync, statSync } from "node:fs";
 
-import program from "commander";
-import fs from "fs";
-import createError from "better-custom-error";
-import { join } from "path";
+const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
-import __dirname from "./dirname.mjs";
-
-const DEFAULT_QUALITY = 25;
-const DEFAULT_PRESET = "slow";
-const DEFAULT_TUNE = "film";
-
-const ArgumentError = createError("ArgumentError");
-
-// @TODO deal with that ⬇
-// eslint-disable-next-line no-sync
-const packageJson = JSON.parse(String(fs.readFileSync(join(__dirname, "..", "package.json"))));
-
-const number = (value) => {
-    return parseInt(value, 10);
+const numeric = (value, { min = 0, max = Infinity, integer = false } = {}) => {
+    const number = Number(value);
+    if (!value.trim() || !Number.isFinite(number) || number < min || number > max ||
+        (integer && !Number.isInteger(number))) {
+        throw new InvalidArgumentError(`Invalid number: ${value}`);
+    }
+    return number;
 };
 
-const float = (value) => {
-    return parseFloat(value);
-};
-
-const kbps = (value) => {
-    return value + "k";
+const positive = value => {
+    const number = numeric(value);
+    if (number <= 0) {
+        throw new InvalidArgumentError("Must be greater than zero.");
+    }
+    return number;
 };
 
 const rotateMap = {
-    "90": "transpose=1",
+    "90": ["transpose=1"],
     "180": ["transpose=2", "transpose=2"],
-    "270": "transpose=2",
-    "-90": "transpose=2",
+    "270": ["transpose=2"],
+    "-90": ["transpose=2"],
 };
 
-const rotate = (value) => {
-    const vf = rotateMap[value];
-    if (!vf) {
-        throw new ArgumentError(`Rotation ${value} is incorrect`);
+const rotate = value => {
+    if (!Object.hasOwn(rotateMap, value)) {
+        throw new InvalidArgumentError(`Rotation ${value} is incorrect. Use 90, 180, 270 or -90.`);
     }
-    return vf;
+    return rotateMap[value];
 };
 
-const filePath = (value) => {
+const filePath = value => {
     try {
-        fs.accessSync(value); // eslint-disable-line no-sync
+        accessSync(value);
+        if (!statSync(value).isFile()) {
+            throw new Error("Not a file");
+        }
         return value;
     }
-    catch (e) { // eslint-disable-line no-unused-vars
-        throw new ArgumentError(`File ${value} doesn't exist or is inaccessible.`);
+    catch {
+        throw new InvalidArgumentError(`File ${value} doesn't exist or is inaccessible.`);
     }
 };
 
-const cmd = () => { // eslint-disable-line max-statements, max-lines-per-function
-    try {
-        program.version(packageJson.version, "-v, --version")
-            .option("-i, --input <path>", "source file to encode", filePath)
-            .option(
-                "--v:quality <number>",
-                "sets video quality (0-51, where 0 is lossless, 17 is visually lossless, 23 is optimal default)",
-                number,
-                DEFAULT_QUALITY,
-            )
-            .option(
-                "--v:fps <number>",
-                "sets output video framerate",
-                float,
-            )
-            .option(
-                "--v:rotate <degrees>",
-                "rotates video, only `90`, `180`, `270` are valid values",
-                rotate,
-            )
-            .option(
-                "--v:scale <degrees>",
-                "scales video, feed it with raw ffmpeg `scale` `vf`, basic example: 1280x720, 1280:-1, -1:720",
-            )
-            .option(
-                "--v:preset <preset>",
-                "sets video encoding preset", // @todo list presets as validation
-                DEFAULT_PRESET,
-            )
-            .option(
-                "--v:tune <tune>",
-                "sets video tune preset", // @todo list presets as validation
-                DEFAULT_TUNE,
-            )
-            .option("--a:copy", "copies source audio")
-            .option("--a:none", "disables audio")
-            .option("--a:channels <number>", "sets audio channels count", number)
-            .option(
-                "--a:bitrate <number>",
-                "sets audio quality (in kbps)",
-                kbps,
-            )
-            .option(
-                "--from <string>",
-                "cuts video from this time",
-            )
-            .option(
-                "--to <string>",
-                "cuts video to this time",
-            )
-            .option("--no-meta", "skips metadata copying")
-            .option("-y, --overwrite", "overwrites encoded file if already exists")
-            .parse(process.argv);
-    }
-    catch (e) {
-        if (e instanceof ArgumentError) {
-            console.error("error:", e.message);
-            process.exit(1);
-        }
+const cmd = (argv = process.argv) => {
+    const program = new Command();
+    program.name("encode")
+        .description("Encode a video or GIF as H.264 MP4 using FFmpeg.")
+        .version(packageJson.version, "-v, --version")
+        .requiredOption("-i, --input <path>", "source file to encode", filePath)
+        .option("--v:quality <number>", "video quality (0-51; 0 is lossless)",
+            value => numeric(value, { max: 51 }), 25)
+        .option("--v:fps <number>", "output video framerate", positive)
+        .option("--v:rotate <degrees>", "rotate video by 90, 180, 270 or -90 degrees", rotate)
+        .option("--v:scale <size>", "FFmpeg scale expression, e.g. 1280:720, 1280:-1 or -1:720")
+        .option("--v:preset <preset>", "x264 encoding preset", "slow")
+        .option("--v:tune <tune>", "x264 tuning preset", "film")
+        .addOption(new Option("--a:copy", "copy source audio")
+            .conflicts(["a:none", "a:channels", "a:bitrate"]))
+        .addOption(new Option("--a:none", "disable audio")
+            .conflicts(["a:channels", "a:bitrate"]))
+        .option("--a:channels <number>", "audio channel count",
+            value => numeric(value, { min: 1, integer: true }))
+        .option("--a:bitrate <number>", "audio bitrate in kbps", value => `${positive(value)}k`)
+        .option("--from <time>", "start time (seconds or HH:MM:SS)")
+        .option("--to <time>", "end time (seconds or HH:MM:SS)")
+        .option("--no-meta", "skip copying source metadata")
+        .option("-y, --overwrite", "overwrite the encoded file if it already exists")
+        .parse(argv);
 
-        console.error("Unexpected error");
-        console.error(e);
-        process.exit(1);
-    }
-
-    if (!program.input) {
-        console.error("error: required option `-i, --input <path>` missing");
-        process.exit(1);
-    }
-
-    if (program["a:copy"]) {
-        if (program["a:bitrate"] || program["a:channels"]) {
-            console.error("error: you can't configure audio settings if you set to copy it");
-            process.exit(1);
-        }
-        if (program["a:none"]) {
-            console.error("error: you can't disable audio if you set to copy it");
-            process.exit(1);
-        }
-    }
-
-    if (program["a:none"]) {
-        if (program["a:bitrate"] || program["a:channels"]) {
-            console.error("error: you can't configure audio settings if you disabled");
-            process.exit(1);
-        }
-    }
-
-    return program;
+    return program.opts();
 };
 
 export default cmd;

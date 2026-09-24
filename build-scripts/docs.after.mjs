@@ -5,7 +5,7 @@ import { prepareCopyList } from "./docs/utils.mjs";
 (async () => {
     try {
         const copyList = prepareCopyList(config.additionalTutorialFiles);
-        const removeJobs = copyList.map(({ source, target }) => {
+        const removeJobs = copyList.map(({ target }) => {
             return fs.remove(target);
         });
 
