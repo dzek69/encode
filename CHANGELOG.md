@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Report missing FFmpeg with an actionable message.
 - Remove package entry points referring to nonexistent dist files.
 ### Added
+- Linux/macOS H.264 hardware backends: NVENC, QSV, VAAPI, AMF and VideoToolbox.
+- Portable encoding profiles, device selection, real encoder probes and `--list-encoders`.
+- Automatic hardware selection with reported CPU fallback; explicit encoders fail if unavailable.
+- Hardware option documentation in `--help` and optional GPU integration tests.
+- Temporary output files protect existing results from failed conversions.
 - Real FFmpeg integration tests and usage/development documentation.
 - `-o, --output` for an explicit MP4 output path, with input-file overwrite protection.
 - `--dry-run` to print a shell-quoted command without invoking FFmpeg or writing files.

@@ -1,16 +1,31 @@
-export const buildFfmpegArgs = (options, output) => {
-    const args = [
-        "-hide_banner",
-        options.overwrite ? "-y" : "-n",
-        "-i", options.input,
-        "-c:v", "libx264",
-        "-preset", options["v:preset"],
-        "-crf", options["v:quality"],
-    ];
+export const videoFilters = options => {
     const filters = [...(options["v:rotate"] ?? [])];
     if (options["v:scale"]) {
         filters.push(`scale=${options["v:scale"]}`);
     }
+    return filters;
+};
+
+export const buildFfmpegArgs = (options, output, encoder, { probe = false } = {}) => {
+    const args = [
+        "-hide_banner",
+        "-nostdin",
+        options.overwrite || probe ? "-y" : "-n",
+        ...(encoder?.inputArgs ?? []),
+        ...(options.synthetic ? ["-f", "lavfi"] : []),
+        "-i", options.input,
+        ...(encoder?.videoArgs ?? [
+            "-c:v", "libx264", "-preset", options["v:preset"],
+            "-crf", options["v:quality"], "-tune", options["v:tune"],
+        ]),
+    ];
+    if (encoder?.streamIndex !== undefined) {
+        args.push("-map", `0:${encoder.streamIndex}`);
+        if (!probe) {
+            args.push("-map", "0:a:0?");
+        }
+    }
+    const filters = [...videoFilters(options), ...(encoder?.filters ?? [])];
     if (filters.length) {
         args.push("-vf", filters.join(","));
     }
@@ -22,7 +37,10 @@ export const buildFfmpegArgs = (options, output) => {
         args.push("-fps_mode", "vfr");
     }
 
-    if (options["a:copy"]) {
+    if (probe) {
+        args.push("-an", "-frames:v", "8");
+    }
+    else if (options["a:copy"]) {
         args.push("-c:a", "copy");
     }
     else if (options["a:none"]) {
@@ -46,7 +64,6 @@ export const buildFfmpegArgs = (options, output) => {
     }
 
     args.push(
-        "-tune", options["v:tune"],
         "-map_metadata", options.meta ? "0" : "-1",
         "-movflags", options.meta ? "+faststart+use_metadata_tags" : "+faststart",
         "-f", "mp4",

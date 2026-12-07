@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
+import { prepareHardware } from "../src/hardware.mjs";
 
 const cli = fileURLToPath(new URL("../src/index.mjs", import.meta.url));
 let directory;
@@ -244,4 +245,121 @@ test("output paths are validated and missing directories are not created", () =>
     assert.equal(preview.status, 0, preview.stderr);
     failure(run(["-i", gif, "-o", output]));
     assert.equal(existsSync(join(directory, "missing-parent")), false);
+});
+
+test("help works without input or FFmpeg and documents hardware and output options", () => {
+    const result = run(["--help"], { env: { ...process.env, PATH: directory } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    for (const option of ["--output", "--dry-run", "--v:encoder", "--v:device", "--profile", "--list-encoders"]) {
+        assert.ok(result.stdout.includes(option), option);
+    }
+    assert.match(result.stdout, /Examples:/);
+    assert.match(result.stdout, /only auto falls back/);
+});
+
+test("explicit hardware dry-runs require no FFmpeg and do not create output", () => {
+    const output = join(directory, "gpu-preview.mp4");
+    for (const backend of ["nvenc", "qsv", "vaapi", "amf", "videotoolbox"]) {
+        const result = run(["-i", gif, "-o", output, "--v:encoder", backend, "--profile", "quality", "--dry-run"], {
+            env: { ...process.env, PATH: directory },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, new RegExp(`h264_${backend}`));
+        assert.doesNotMatch(result.stdout, / -crf | -tune film /);
+        assert.match(result.stderr, /not been probed/);
+    }
+    assert.equal(existsSync(output), false);
+});
+
+test("invalid hardware configurations fail before creating output", () => {
+    for (const flags of [
+        ["--v:encoder", "unknown"], ["--profile", "unknown"],
+        ["--v:encoder", "auto", "--dry-run"], ["--list-encoders", "--dry-run"],
+        ["--v:encoder", "vaapi", "--v:quality", "25"],
+        ["--v:encoder", "nvenc", "--v:tune", "film"],
+        ["--profile", "quality", "--v:preset", "slow"],
+        ["--v:encoder", "auto", "--v:device", "1"],
+        ["--v:encoder", "vaapi", "--v:device", "1"],
+        ["--v:encoder", "amf", "--v:device", "1"],
+    ]) {
+        failure(run(["-i", gif, ...flags]));
+    }
+});
+
+test("CPU profiles work and auto preserves explicitly requested x264 parameters", () => {
+    const output = join(directory, "cpu-profile.mp4");
+    success(run(["-i", gif, "-o", output, "--profile", "quality"]));
+    const result = run(["-i", gif, "-o", output, "-y", "--v:encoder", "auto", "--v:quality", "0"]);
+    success(result);
+    assert.match(result.stderr, /preserve explicitly requested x264 settings/);
+    assert.match(result.stdout, /-crf 0/);
+});
+
+test("failed encoding preserves an existing output and removes temporary files", () => {
+    const output = join(directory, "keep-on-failure.mp4");
+    writeFileSync(output, "original output");
+    const before = readdirSync(directory);
+    failure(run(["-i", gif, "-o", output, "-y", "--v:tune", "invalid-tune"]));
+    assert.equal(readFileSync(output, "utf8"), "original output");
+    assert.deepEqual(readdirSync(directory), before);
+});
+
+test("an unavailable explicit GPU fails without overwriting output or falling back", { skip: process.platform !== "linux" }, () => {
+    const output = join(directory, "keep-on-gpu-failure.mp4");
+    writeFileSync(output, "keep original");
+    const result = run(["-i", gif, "-o", output, "-y", "--v:encoder", "vaapi", "--v:device", "/dev/dri/renderD999999"]);
+    failure(result);
+    assert.match(result.stderr, /Requested encoder vaapi is unavailable/);
+    assert.doesNotMatch(result.stderr, /falling back to CPU/);
+    assert.equal(readFileSync(output, "utf8"), "keep original");
+    assert.equal(readdirSync(directory).some(name => name.startsWith(".encode-")), false);
+});
+
+test("auto retains 10-bit input on CPU instead of silently converting it to 8-bit", () => {
+    const input = join(directory, "ten-bit.mkv");
+    const output = join(directory, "ten-bit.mp4");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10", "-frames:v", "5",
+        "-pix_fmt", "yuv420p10le", "-c:v", "ffv1", input]);
+    const result = run(["-i", input, "-o", output, "--v:encoder", "auto"]);
+    success(result);
+    assert.match(result.stderr, /falling back to CPU/);
+    assert.equal(probe(output).streams[0].pix_fmt, "yuv420p10le");
+});
+
+test("shared input/filter errors fail before hardware fallback", () => {
+    const output = join(directory, "invalid-filter.mp4");
+    const result = run(["-i", gif, "-o", output, "--v:encoder", "auto", "--v:scale", "not-a-scale"]);
+    failure(result);
+    assert.doesNotMatch(result.stderr, /falling back to CPU/);
+    assert.equal(existsSync(output), false);
+});
+
+test("available hardware encodes real input with profiles, filters, audio and metadata", {
+    skip: process.env.ENCODE_TEST_HARDWARE !== "1", timeout: 180_000,
+}, async t => {
+    const results = await prepareHardware({ listEncoders: true, "v:encoder": "cpu" }, { list: true });
+    const available = results.filter(result => result.ok && result.backend !== "cpu");
+    if (!available.length) {
+        t.skip("No working hardware H.264 encoder on this machine");
+        return;
+    }
+    for (const { backend, device } of available) {
+        for (const profile of ["small", "balanced", "quality"]) {
+            const output = join(directory, `${backend}-${profile}.mp4`);
+            const result = run(["-i", video, "-o", output, "--v:encoder", backend,
+                "--v:device", device, "--profile", profile, "--v:scale", "320:240",
+                "--v:rotate", "90", "--v:fps", "20", "--a:copy"], { timeout: 60_000 });
+            success(result);
+            assert.match(result.stderr, new RegExp(`Encoder: ${backend}`));
+            const info = probe(output);
+            assert.equal(info.streams[0].width, 320);
+            assert.equal(info.streams[0].height, 240);
+            assert.equal(info.streams[0].avg_frame_rate, "20/1");
+            assert.equal(info.streams[1].codec_name, "aac");
+            assert.equal(info.format.tags.title, "Encode regression fixture");
+            assert.ok(Math.abs(statSync(output).mtimeMs - statSync(video).mtimeMs) < 0.01);
+            ffmpeg(["-xerror", "-i", output, "-f", "null", "-"]);
+        }
+    }
 });
